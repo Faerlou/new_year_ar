@@ -7,23 +7,64 @@ let isFallbackMode = false;
 let gameActive = false, score = 0, timeLeft = 20;
 let spawnInterval, timerInterval;
 
-const loader = new THREE.GLTFLoader();
-const raycaster = new THREE.Raycaster();
-const pointer = new THREE.Vector2();
-const clock = new THREE.Clock();
+let loader, raycaster, pointer, clock;
+let engineReady = false;
 
-// Предзагрузка модели подарка
-loader.load('gift.glb', (gltf) => {
-    giftModel = gltf.scene;
-}, undefined, (err) => {
-    console.warn('Не удалось загрузить gift.glb, будет использован куб:', err);
-});
+// Вспомогательная функция последовательной загрузки скриптов
+function loadScript(src) {
+    return new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error('Не удалось загрузить: ' + src));
+        document.head.appendChild(s);
+    });
+}
 
-// Привязываем кнопки меню после загрузки страницы
+// Инициализация движка Three.js
+async function initEngine() {
+    const statusEl = document.getElementById('load-status');
+    const base = ['https:/', 'cdn.jsdelivr.net', 'npm', 'three@0.134.0'].join('/');
+
+    try {
+        await loadScript(base + '/build/three.min.js');
+        await loadScript(base + '/examples/js/loaders/GLTFLoader.js');
+        await loadScript(base + '/examples/js/controls/DeviceOrientationControls.js');
+
+        loader = new THREE.GLTFLoader();
+        raycaster = new THREE.Raycaster();
+        pointer = new THREE.Vector2();
+        clock = new THREE.Clock();
+
+        // Предзагрузка модели подарка
+        loader.load('gift.glb', (gltf) => {
+            giftModel = gltf.scene;
+        }, undefined, () => {
+            console.warn('gift.glb не найден, будет использован куб');
+        });
+
+        engineReady = true;
+        statusEl.innerText = 'Готово! Выберите сцену';
+        statusEl.style.color = '#4ade80';
+    } catch (err) {
+        statusEl.innerText = 'Ошибка сети: не удалось загрузить 3D-библиотеку';
+        statusEl.style.color = '#f87171';
+        console.error(err);
+    }
+}
+
+initEngine();
+
+// Привязываем кнопки меню
 document.getElementById('btn-scene1').addEventListener('click', () => startAR('scene1.glb'));
 document.getElementById('btn-scene2').addEventListener('click', () => startAR('scene2.glb'));
 
 async function startAR(url) {
+    if (!engineReady) {
+        alert('Подождите пару секунд, 3D-движок ещё загружается...');
+        return;
+    }
+
     selectedSceneUrl = url;
     document.getElementById('menu-screen').classList.add('hidden');
     document.getElementById('hint').classList.remove('hidden');
@@ -101,7 +142,6 @@ async function initFallbackAR() {
     isFallbackMode = true;
     initBaseScene();
 
-    // Запрос доступа к гироскопу на iOS 13+ (строго внутри клика по кнопке!)
     if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
         try {
             const response = await DeviceOrientationEvent.requestPermission();
@@ -115,7 +155,6 @@ async function initFallbackAR() {
         controls = new THREE.DeviceOrientationControls(camera);
     }
 
-    // Включаем заднюю камеру на фон
     try {
         const video = document.getElementById('video-bg');
         video.style.display = 'block';
@@ -126,7 +165,7 @@ async function initFallbackAR() {
         video.srcObject = stream;
         await video.play();
     } catch (e) {
-        alert('Не удалось включить камеру. Проверьте, что сайт открыт по HTTPS и доступ к камере разрешён.');
+        alert('Не удалось включить камеру. Убедитесь, что сайт открыт по HTTPS и доступ к камере разрешён.');
     }
 
     document.getElementById('hint').innerText = 'Наведите камеру перед собой и тапните, чтобы поставить сцену';
@@ -183,9 +222,7 @@ function placeModelAt(position) {
         document.getElementById('hint').classList.add('hidden');
         isPlacing = false;
         startGame();
-    }, undefined, (err) => {
-        console.error('Ошибка загрузки сцены:', err);
-        // Если файл .glb не найден, ставим зелёный конус-ёлку, чтобы игра не зависла
+    }, undefined, () => {
         const fallbackGeo = new THREE.ConeGeometry(0.4, 1.2, 16);
         const fallbackMat = new THREE.MeshStandardMaterial({ color: 0x2a9d8f });
         placedScene = new THREE.Mesh(fallbackGeo, fallbackMat);
@@ -210,7 +247,6 @@ function startGame() {
         if (giftModel) {
             gift = giftModel.clone();
         } else {
-            // Резервный красный кубик, если gift.glb ещё не загрузился
             gift = new THREE.Mesh(
                 new THREE.BoxGeometry(0.2, 0.2, 0.2),
                 new THREE.MeshStandardMaterial({ color: 0xe63946 })
